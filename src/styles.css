@@ -173,5 +173,7 @@
 .roamly-me-dot { position: relative; z-index: 1; display: grid; place-items: center; width: 34px; height: 34px; font-size: 17px; border-radius: 9999px; background: var(--card); border: 3px solid var(--primary); box-shadow: var(--shadow-float); }
 .roamly-pulse { position: absolute; inset: -10px; border-radius: 9999px; background: color-mix(in oklab, var(--primary) 25%, transparent); animation: roamly-pulse 2.2s ease-out infinite; }
 @keyframes roamly-pulse { from { transform: scale(.5); opacity: 1 } to { transform: scale(1.4); opacity: 0 } }
-.roamly-place { display: grid; place-items: center; width: 34px; height: 34px; font-size: 16px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow-float); cursor: pointer; transition: transform .2s; }
-.roamly-place:hover { transform: translateY(-2px); }
+.roamly-place { display: grid; place-items: center; width: 32px; height: 32px; font-size: 15px; border-radius: 9999px 9999px 9999px 4px; rotate: -45deg; background: var(--card); box-shadow: var(--shadow-float); cursor: pointer; transition: transform .2s, background .2s; }
+.roamly-place > span { rotate: 45deg; }
+.roamly-place:hover { transform: scale(1.1); }
+.roamly-place.is-selected { background: var(--primary); transform: scale(1.25); z-index: 5; }

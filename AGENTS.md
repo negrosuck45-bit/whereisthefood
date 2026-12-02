@@ -32,4 +32,5 @@ use the editor.
 ## Roamly app
 - Map uses maplibre-gl v5 (not v6) with OpenFreeMap tiles: v6's ESM worker fails to load under this bundler; v5 inlines its worker and needs no API key.
 - Map component is lazy-loaded behind ClientOnly: maplibre touches window at import.
-- Friends, places and opening hours live in src/lib/roamly-data.ts as sample data until a backend is added.
+- Friends are sample data in src/lib/roamly-data.ts, offset around the user's location.
+- Nearby places come live from OpenStreetMap Overpass (mirrors, browser fetch), hours parsed with `opening_hours`; street routes from routing.openstreetmap.de (OSRM). Both keyless; sample places only as a fallback when Overpass is unreachable.

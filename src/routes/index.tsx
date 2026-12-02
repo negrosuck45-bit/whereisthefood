@@ -1,10 +1,11 @@
 import { createFileRoute, ClientOnly } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomSheet, type Snap } from "@/components/roamly/BottomSheet";
 import {
-  ACTIVITIES, FRIENDS, ME, PLACES, activityOf, distanceKm, placeStatus,
-  type ActivityId, type Category, type Place,
+  ACTIVITIES, DEFAULT_CENTER, activityOf, distanceKm, friendsAround,
+  type ActivityId, type Category, type LngLat, type Place,
 } from "@/lib/roamly-data";
+import { fetchNearby, fetchRoute, placeStatus, samplePlaces, type RouteResult, type TravelMode } from "@/lib/roamly-live";
 
 const RoamlyMap = lazy(() => import("@/components/roamly/RoamlyMap"));
 
@@ -23,86 +24,168 @@ export const Route = createFileRoute("/")({
 });
 
 const CATS: { id: Category; label: string }[] = [
-  { id: "coffee", label: "Coffee" }, { id: "food", label: "Food" },
-  { id: "shops", label: "Shops" }, { id: "outdoors", label: "Outdoors" },
+  { id: "food", label: "Restaurants" }, { id: "coffee", label: "Coffee" },
+  { id: "bars", label: "Bars" }, { id: "shops", label: "Shops" }, { id: "outdoors", label: "Parks" },
 ];
+const MODES: { id: TravelMode; label: string; emoji: string }[] = [
+  { id: "foot", label: "Walk", emoji: "🚶" }, { id: "bike", label: "Bike", emoji: "🚴" }, { id: "car", label: "Drive", emoji: "🚗" },
+];
+
+const fmtDur = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const fmtDist = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
+
+type LocState = "ask" | "locating" | "live" | "demo";
 
 function Index() {
   const [snap, setSnap] = useState<Snap>("half");
+  const [loc, setLoc] = useState<LocState>("ask");
+  const [me, setMe] = useState<LngLat>(DEFAULT_CENTER);
   const [activity, setActivity] = useState<ActivityId>("walking");
   const [note, setNote] = useState("");
   const [picker, setPicker] = useState(false);
-  const [cat, setCat] = useState<Category>("coffee");
-  const [focus, setFocus] = useState<{ lng: number; lat: number; zoom?: number } | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [route, setRoute] = useState<Place | null>(null);
-  const [now, setNow] = useState<number | null>(null);
+  const [cat, setCat] = useState<Category>("food");
+  const [focus, setFocus] = useState<(LngLat & { zoom?: number; key: number }) | null>(null);
+  const [friendId, setFriendId] = useState<string | null>(null);
+  const [placeId, setPlaceId] = useState<string | null>(null);
+  const [mode, setMode] = useState<TravelMode>("foot");
+  const [route, setRoute] = useState<RouteResult | null>(null);
+  const [routeState, setRouteState] = useState<"idle" | "loading" | "error">("idle");
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [placesState, setPlacesState] = useState<"loading" | "live" | "sample">("loading");
+  const [now, setNow] = useState<Date | null>(null);
+  const focusKey = useRef(0);
 
+  useEffect(() => { setNow(new Date()); const i = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(i); }, []);
+
+  const askLocation = () => {
+    if (!("geolocation" in navigator)) { setLoc("demo"); return; }
+    setLoc("locating");
+    navigator.geolocation.getCurrentPosition(
+      (p) => { setMe({ lng: p.coords.longitude, lat: p.coords.latitude }); setLoc("live"); },
+      () => setLoc("demo"),
+      { enableHighAccuracy: true, timeout: 12000 },
+    );
+  };
+
+  // nearby places
   useEffect(() => {
-    const t = () => { const d = new Date(); setNow(d.getHours() * 60 + d.getMinutes()); };
-    t(); const i = setInterval(t, 30000); return () => clearInterval(i);
-  }, []);
+    if (loc === "ask" || loc === "locating") return;
+    const ac = new AbortController();
+    setPlacesState("loading");
+    fetchNearby(me, cat, ac.signal)
+      .then((ps) => { setPlaces(ps); setPlacesState("live"); })
+      .catch(() => { if (!ac.signal.aborted) { setPlaces(samplePlaces(me, cat)); setPlacesState("sample"); } });
+    return () => ac.abort();
+  }, [me, cat, loc]);
 
-  const places = useMemo(() => PLACES.filter((p) => p.category === cat), [cat]);
-  const friend = FRIENDS.find((f) => f.id === selected);
-  const me = activityOf(activity);
+  const friends = useMemo(() => friendsAround(me), [me]);
+  const sorted = useMemo(() => [...places].sort((a, b) => distanceKm(me, a) - distanceKm(me, b)).slice(0, 25), [places, me]);
+  const place = places.find((p) => p.id === placeId) ?? null;
+  const friend = friends.find((f) => f.id === friendId);
+  const myAct = activityOf(activity);
+
+  // real street route
+  useEffect(() => {
+    if (!place) { setRoute(null); setRouteState("idle"); return; }
+    const ac = new AbortController();
+    setRouteState("loading");
+    fetchRoute(me, place, mode, ac.signal)
+      .then((r) => { setRoute(r); setRouteState("idle"); })
+      .catch(() => { if (!ac.signal.aborted) { setRoute(null); setRouteState("error"); } });
+    return () => ac.abort();
+  }, [place, mode, me]);
+
+  const flyTo = (p: LngLat, zoom?: number) => { focusKey.current += 1; setFocus({ ...p, ...(zoom ? { zoom } : {}), key: focusKey.current }); };
 
   const openFriend = useCallback((id: string) => {
-    const f = FRIENDS.find((x) => x.id === id); if (!f) return;
-    setSelected(id); setRoute(null); setFocus({ lng: f.lng, lat: f.lat, zoom: 16.5 }); setSnap("peek");
-  }, []);
-  const openPlace = useCallback((id: string) => {
-    const p = PLACES.find((x) => x.id === id); if (!p) return;
-    setSelected(null); setRoute(p); setSnap("peek");
-  }, []);
+    const f = friendsAround(me).find((x) => x.id === id); if (!f) return;
+    setPlaceId(null); setFriendId(id); flyTo(f, 17); setSnap("peek");
+  }, [me]);
+  const openPlace = useCallback((id: string) => { setFriendId(null); setPlaceId(id); setSnap("peek"); }, []);
+  const clear = () => { setFriendId(null); setPlaceId(null); };
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-muted font-sans text-foreground">
       <ClientOnly fallback={<MapFallback />}>
         <Suspense fallback={<MapFallback />}>
-          <RoamlyMap myAvatarEmoji={me.emoji} myActivity={activity} places={places} focus={focus} route={route} onFriend={openFriend} onPlace={openPlace} />
+          <RoamlyMap me={me} myActivity={activity} friends={friends} places={sorted} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} onFriend={openFriend} onPlace={openPlace} />
         </Suspense>
       </ClientOnly>
 
-      {/* top bar */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 mx-auto flex max-w-xl items-center justify-between p-4">
         <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-card/90 py-2 pr-4 pl-2 shadow-float backdrop-blur-md">
           <span className="grid size-8 place-items-center rounded-full bg-primary font-display text-sm font-extrabold text-primary-foreground">r</span>
           <span className="font-display text-base font-bold tracking-tight">roamly</span>
+          {loc === "live" && <span className="ml-1 flex items-center gap-1 text-xs font-semibold text-success"><span className="size-1.5 rounded-full bg-success" />Live</span>}
         </div>
-        <button
-          type="button"
-          aria-label="Center on me"
-          onClick={() => { setRoute(null); setSelected(null); setFocus({ ...ME, zoom: 15.5 }); }}
-          className="pointer-events-auto grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95"
-        >
-          <svg viewBox="0 0 24 24" className="size-5 fill-none stroke-primary stroke-2"><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2" /></svg>
+        <button type="button" aria-label="Center on me"
+          onClick={() => { clear(); if (loc === "demo") askLocation(); else flyTo(me, 16.5); }}
+          className="pointer-events-auto grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95">
+          <svg viewBox="0 0 24 24" className="size-5 fill-primary"><path d="M21 3 3 10.5l7.5 2.9L13.4 21 21 3Z" /></svg>
         </button>
       </header>
 
-      {/* floating card for selection */}
-      {(friend || route) && (
-        <div className="absolute inset-x-0 z-10 mx-auto max-w-xl px-4 animate-in fade-in slide-in-from-bottom-2" style={{ bottom: snap === "peek" ? 148 : undefined, top: snap === "peek" ? undefined : 76 }}>
-          <div className="flex items-center gap-3 rounded-3xl bg-card p-3 shadow-float">
-            {friend ? (
-              <>
-                <img src={friend.avatar} alt="" className="size-12 shrink-0 rounded-full object-cover" />
-                <div className="min-w-0 flex-1">
-                  <p className="font-display font-bold">{friend.name} <span className="font-sans text-sm font-normal text-muted-foreground">· {friend.updated}</span></p>
-                  <p className="truncate text-sm text-muted-foreground">{activityOf(friend.activity).emoji} {activityOf(friend.activity).label} → {friend.heading}</p>
+      {/* location permission */}
+      {(loc === "ask" || loc === "locating") && (
+        <div className="absolute inset-0 z-30 flex items-end justify-center bg-foreground/20 p-4 backdrop-blur-[2px] animate-in fade-in sm:items-center">
+          <div className="w-full max-w-sm rounded-[28px] bg-card p-6 text-center shadow-sheet animate-in slide-in-from-bottom-4">
+            <div className="mx-auto grid size-16 place-items-center rounded-full bg-accent">
+              <svg viewBox="0 0 24 24" className="size-7 fill-primary"><path d="M21 3 3 10.5l7.5 2.9L13.4 21 21 3Z" /></svg>
+            </div>
+            <h1 className="mt-4 font-display text-2xl font-extrabold tracking-tight">Share your location</h1>
+            <p className="mt-2 text-sm text-muted-foreground">So we can show places around you, what's open right now, and real routes to get there.</p>
+            <button type="button" onClick={askLocation} disabled={loc === "locating"}
+              className="mt-6 w-full rounded-2xl bg-primary py-3.5 font-semibold text-primary-foreground transition active:scale-[0.98] disabled:opacity-70">
+              {loc === "locating" ? "Finding you…" : "Allow location"}
+            </button>
+            <button type="button" onClick={() => setLoc("demo")} className="mt-2 w-full py-2.5 text-sm font-semibold text-muted-foreground">Not now · explore London</button>
+          </div>
+        </div>
+      )}
+
+      {/* selection card */}
+      {(friend || place) && (
+        <div className="absolute inset-x-0 z-10 mx-auto max-w-xl px-4 animate-in fade-in slide-in-from-bottom-2" style={snap === "peek" ? { bottom: 148 } : { top: 76 }}>
+          <div className="rounded-3xl bg-card p-3 shadow-float">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
+              {friend ? (
+                <>
+                  <img src={friend.avatar} alt="" className="size-12 rounded-full object-cover" />
+                  <div className="min-w-0">
+                    <p className="font-display font-bold">{friend.name} <span className="font-sans text-sm font-normal text-muted-foreground">· {friend.updated}</span></p>
+                    <p className="truncate text-sm text-muted-foreground">{activityOf(friend.activity).emoji} {activityOf(friend.activity).label} → {friend.heading} · {friend.battery}%</p>
+                  </div>
+                </>
+              ) : place && (
+                <>
+                  <span className="grid size-12 place-items-center rounded-2xl bg-secondary text-xl">{place.emoji}</span>
+                  <div className="min-w-0">
+                    <p className="truncate font-display font-bold">{place.name}</p>
+                    {now && <StatusText hours={place.hours} now={now} />}
+                  </div>
+                </>
+              )}
+              <button type="button" aria-label="Close" onClick={clear} className="grid size-9 place-items-center rounded-full bg-secondary text-muted-foreground">✕</button>
+            </div>
+            {place && (
+              <div className="mt-3 flex items-center gap-2">
+                <div className="flex rounded-full bg-secondary p-1">
+                  {MODES.map((m) => (
+                    <button key={m.id} type="button" onClick={() => setMode(m.id)} aria-pressed={mode === m.id}
+                      className={`rounded-full px-3 py-1.5 text-sm font-semibold transition ${mode === m.id ? "bg-card shadow-float" : "text-muted-foreground"}`}>
+                      {m.emoji}<span className="sr-only"> {m.label}</span>
+                    </button>
+                  ))}
                 </div>
-                <Battery pct={friend.battery} />
-              </>
-            ) : route && (
-              <>
-                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-secondary text-xl">{route.emoji}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-display font-bold">{route.name}</p>
-                  <p className="text-sm text-muted-foreground">🚶 {Math.max(1, Math.round((distanceKm(ME, route) * 1.3) / 0.08))} min walk · {(distanceKm(ME, route) * 1000).toFixed(0)} m</p>
+                <div className="min-w-0 flex-1 text-right">
+                  {routeState === "loading" && <span className="text-sm text-muted-foreground">Finding route…</span>}
+                  {routeState === "error" && <span className="text-sm text-destructive">No route found</span>}
+                  {routeState === "idle" && route && (
+                    <p className="leading-tight"><span className="font-display text-lg font-extrabold text-primary">{fmtDur(route.seconds)}</span><br /><span className="text-xs text-muted-foreground">{fmtDist(route.meters)}</span></p>
+                  )}
                 </div>
-              </>
+              </div>
             )}
-            <button type="button" aria-label="Close" onClick={() => { setSelected(null); setRoute(null); }} className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground">✕</button>
           </div>
         </div>
       )}
@@ -112,15 +195,13 @@ function Index() {
         onSnap={setSnap}
         peekContent={
           <div className="flex items-center gap-3">
-            <button type="button" onClick={() => { setPicker(true); setSnap("full"); }} className="grid size-12 shrink-0 place-items-center rounded-full bg-secondary text-2xl transition active:scale-95" aria-label="Change your status">
-              {me.emoji}
-            </button>
+            <button type="button" onClick={() => { setPicker(true); setSnap("full"); }} className="grid size-12 shrink-0 place-items-center rounded-full bg-secondary text-2xl transition active:scale-95" aria-label="Change your status">{myAct.emoji}</button>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">You're</p>
-              <p className="truncate font-display text-lg font-bold">{note || me.label}</p>
+              <p className="truncate font-display text-lg font-bold">{note || myAct.label}</p>
             </div>
             <div className="flex -space-x-2">
-              {FRIENDS.map((f) => (
+              {friends.map((f) => (
                 <button key={f.id} type="button" onClick={() => openFriend(f.id)} aria-label={`Show ${f.name}`}>
                   <img src={f.avatar} alt="" className="size-9 rounded-full border-2 border-card object-cover" />
                 </button>
@@ -129,7 +210,6 @@ function Index() {
           </div>
         }
       >
-        {/* status picker */}
         <section className="mt-3">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-lg font-bold">Set your status</h2>
@@ -139,19 +219,14 @@ function Index() {
             <div className="mt-3 space-y-3 animate-in fade-in">
               <div className="grid grid-cols-5 gap-2">
                 {ACTIVITIES.map((a) => (
-                  <button
-                    key={a.id} type="button" onClick={() => setActivity(a.id)} aria-pressed={activity === a.id}
-                    className={`flex flex-col items-center gap-1 rounded-2xl py-2.5 text-[11px] font-semibold transition active:scale-95 ${activity === a.id ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}
-                  >
+                  <button key={a.id} type="button" onClick={() => setActivity(a.id)} aria-pressed={activity === a.id}
+                    className={`flex flex-col items-center gap-1 rounded-2xl py-2.5 text-[11px] font-semibold transition active:scale-95 ${activity === a.id ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>
                     <span className="text-xl">{a.emoji}</span>{a.label}
                   </button>
                 ))}
               </div>
-              <input
-                value={note} onChange={(e) => setNote(e.target.value.slice(0, 40))}
-                placeholder="Add a note (e.g. grabbing coffee)"
-                className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-hidden focus:border-ring"
-              />
+              <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 40))} placeholder="Add a note (e.g. grabbing coffee)"
+                className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-hidden focus:border-ring" />
             </div>
           ) : (
             <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
@@ -165,11 +240,42 @@ function Index() {
           )}
         </section>
 
-        {/* friends */}
+        <section className="mt-7">
+          <div className="flex items-baseline justify-between">
+            <h2 className="font-display text-lg font-bold">Nearby</h2>
+            <span className="text-xs text-muted-foreground">{placesState === "live" ? `${sorted.length} places · live` : placesState === "sample" ? "Sample places" : ""}</span>
+          </div>
+          <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+            {CATS.map((c) => (
+              <button key={c.id} type="button" onClick={() => { setCat(c.id); setPlaceId(null); }} aria-pressed={cat === c.id}
+                className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold transition ${cat === c.id ? "border-foreground bg-foreground text-background" : "border-border bg-card text-foreground"}`}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <ul className="mt-3 space-y-2">
+            {placesState === "loading" && [0, 1, 2, 3].map((i) => <li key={i} className="h-[68px] animate-pulse rounded-2xl bg-secondary" />)}
+            {placesState !== "loading" && sorted.length === 0 && <li className="py-6 text-center text-sm text-muted-foreground">Nothing found close by.</li>}
+            {placesState !== "loading" && sorted.map((p) => (
+              <li key={p.id}>
+                <button type="button" onClick={() => openPlace(p.id)}
+                  className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl p-3 text-left transition active:scale-[0.99] ${placeId === p.id ? "bg-accent ring-1 ring-primary/30" : "bg-secondary/60"}`}>
+                  <span className="grid size-11 place-items-center rounded-xl bg-card text-xl">{p.emoji}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold">{p.name}</span>
+                    {now && <StatusText hours={p.hours} now={now} extra={p.cuisine} />}
+                  </span>
+                  <span className="text-right text-xs font-semibold text-muted-foreground">{fmtDist(distanceKm(me, p) * 1000)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
         <section className="mt-7">
           <h2 className="font-display text-lg font-bold">Your people</h2>
           <ul className="mt-2 divide-y divide-border">
-            {FRIENDS.map((f) => {
+            {friends.map((f) => {
               const a = activityOf(f.activity);
               return (
                 <li key={f.id}>
@@ -182,59 +288,26 @@ function Index() {
                       <span className="block font-semibold">{f.name}</span>
                       <span className="block truncate text-sm text-muted-foreground">{a.label} · {f.heading}</span>
                     </span>
-                    <span className="text-right text-xs text-muted-foreground">
-                      {distanceKm(ME, f).toFixed(1)} km<br />{f.updated}
-                    </span>
+                    <span className="text-right text-xs text-muted-foreground">{fmtDist(distanceKm(me, f) * 1000)}<br />{f.updated}</span>
                   </button>
                 </li>
               );
             })}
           </ul>
-        </section>
-
-        {/* nearby */}
-        <section className="mt-6">
-          <h2 className="font-display text-lg font-bold">What are you looking for?</h2>
-          <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-            {CATS.map((c) => (
-              <button key={c.id} type="button" onClick={() => setCat(c.id)} aria-pressed={cat === c.id}
-                className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold transition ${cat === c.id ? "border-foreground bg-foreground text-background" : "border-border bg-card text-foreground"}`}>
-                {c.label}
-              </button>
-            ))}
-          </div>
-          <ul className="mt-3 space-y-2">
-            {places.map((p) => {
-              const st = now === null ? null : placeStatus(p, now);
-              return (
-                <li key={p.id}>
-                  <button type="button" onClick={() => openPlace(p.id)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl bg-secondary/60 p-3 text-left transition active:scale-[0.99]">
-                    <span className="grid size-11 place-items-center rounded-xl bg-card text-xl">{p.emoji}</span>
-                    <span className="min-w-0">
-                      <span className="block truncate font-semibold">{p.name}</span>
-                      {st && (
-                        <span className={`block text-sm font-medium ${st.kind === "open" ? "text-success" : st.kind === "closing" ? "text-warning" : "text-destructive"}`}>
-                          {st.kind === "closing" && "⚠ "}{st.label}
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-sm font-semibold text-primary">Go →</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="mt-4 text-center text-xs text-muted-foreground">Friends and opening hours are sample data.</p>
+          <p className="mt-4 text-center text-xs text-muted-foreground">Friends are sample people. Places, hours and routes © OpenStreetMap contributors.</p>
         </section>
       </BottomSheet>
     </main>
   );
 }
 
-function Battery({ pct }: { pct: number }) {
+function StatusText({ hours, now, extra }: { hours: string | undefined; now: Date; extra?: string | undefined }) {
+  const st = placeStatus(hours, now);
+  const color = st.kind === "open" ? "text-success" : st.kind === "closing" ? "text-warning" : st.kind === "closed" ? "text-destructive" : "text-muted-foreground";
   return (
-    <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-bold ${pct < 25 ? "bg-destructive/10 text-destructive" : "bg-secondary text-muted-foreground"}`}>
-      {pct}%
+    <span className="block truncate text-sm">
+      <span className={`font-medium ${color}`}>{st.kind === "closing" && "⚠ "}{st.label}</span>
+      {extra && <span className="text-muted-foreground capitalize"> · {extra}</span>}
     </span>
   );
 }
