@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Roamly app
+- Map uses maplibre-gl v5 (not v6) with OpenFreeMap tiles: v6's ESM worker fails to load under this bundler; v5 inlines its worker and needs no API key.
+- Map component is lazy-loaded behind ClientOnly: maplibre touches window at import.
+- Friends, places and opening hours live in src/lib/roamly-data.ts as sample data until a backend is added.
