@@ -8,6 +8,7 @@ import {
 import { fetchNearby, fetchRoute, placeStatus, samplePlaces, type RouteResult, type TravelMode } from "@/lib/roamly-live";
 
 const RoamlyMap = lazy(() => import("@/components/roamly/RoamlyMap"));
+type MapStyleMode = "satellite" | "streets";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -48,6 +49,7 @@ function Index() {
   const [friendId, setFriendId] = useState<string | null>(null);
   const [placeId, setPlaceId] = useState<string | null>(null);
   const [mode, setMode] = useState<TravelMode>("foot");
+  const [styleMode, setStyleMode] = useState<MapStyleMode>("satellite");
   const [route, setRoute] = useState<RouteResult | null>(null);
   const [routeState, setRouteState] = useState<"idle" | "loading" | "error">("idle");
   const [places, setPlaces] = useState<Place[]>([]);
@@ -108,7 +110,7 @@ function Index() {
     <main className="relative h-dvh w-full overflow-hidden bg-muted font-sans text-foreground">
       <ClientOnly fallback={<MapFallback />}>
         <Suspense fallback={<MapFallback />}>
-          <RoamlyMap me={me} myActivity={activity} friends={friends} places={sorted} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} onFriend={openFriend} onPlace={openPlace} />
+          <RoamlyMap me={me} myActivity={activity} friends={friends} places={sorted} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} styleMode={styleMode} onFriend={openFriend} onPlace={openPlace} />
         </Suspense>
       </ClientOnly>
 
@@ -118,11 +120,18 @@ function Index() {
           <span className="font-display text-base font-bold tracking-tight">roamly</span>
           {loc === "live" && <span className="ml-1 flex items-center gap-1 text-xs font-semibold text-success"><span className="size-1.5 rounded-full bg-success" />Live</span>}
         </div>
-        <button type="button" aria-label="Center on me"
-          onClick={() => { clear(); if (loc === "demo") askLocation(); else flyTo(me, 16.5); }}
-          className="pointer-events-auto grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95">
-          <svg viewBox="0 0 24 24" className="size-5 fill-primary"><path d="M21 3 3 10.5l7.5 2.9L13.4 21 21 3Z" /></svg>
-        </button>
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button type="button" aria-label={styleMode === "satellite" ? "Switch to street map" : "Switch to satellite view"} aria-pressed={styleMode === "satellite"} title={styleMode === "satellite" ? "Street map" : "Satellite view"}
+            onClick={() => { clear(); setStyleMode((value) => value === "satellite" ? "streets" : "satellite"); }}
+            className="grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="size-5 text-primary"><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>
+          </button>
+          <button type="button" aria-label="Center on me"
+            onClick={() => { clear(); if (loc === "demo") askLocation(); else flyTo(me, 16.5); }}
+            className="grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95">
+            <svg viewBox="0 0 24 24" className="size-5 fill-primary"><path d="M21 3 3 10.5l7.5 2.9L13.4 21 21 3Z" /></svg>
+          </button>
+        </div>
       </header>
 
       {/* location permission */}
