@@ -8,7 +8,7 @@ export type MapStyleMode = "satellite" | "streets";
 
 type Props = {
   me: LngLat;
-  myActivity: ActivityId;
+  myActivity: ActivityId | null;
   friends: Friend[];
   places: Place[];
   selectedPlace: string | null;
@@ -325,7 +325,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
 
   useEffect(() => {
     const e = meMarker.current?.getElement();
-    if (e) e.innerHTML = `<span class="roamly-pulse"></span><span class="roamly-me-dot">${activityOf(myActivity).emoji}</span>`;
+    if (e) e.innerHTML = `<span class="roamly-pulse"></span><span class="roamly-me-dot">${myActivity ? activityOf(myActivity).emoji : "•"}</span>`;
   }, [myActivity]);
 
   useEffect(() => {
