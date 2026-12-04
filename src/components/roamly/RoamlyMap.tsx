@@ -211,7 +211,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
     const m = new maplibregl.Map({
       container: el.current,
       style: "https://tiles.openfreemap.org/styles/positron",
-      center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 25 : 50, attributionControl: { compact: true },
+      center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 0 : 50, attributionControl: { compact: true },
       maxPitch: 75,
     });
     map.current = m;
@@ -276,7 +276,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
       m.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#3f7a5c", "line-width": 6 } }, firstSymbol);
       applyStyleMode(m, styleModeRef.current, baseVisibility);
       m.on("moveend", () => setSolarAppearance(m, styleModeRef.current));
-      m.jumpTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 25 : 50, bearing: 0, padding: pad(0.42) });
+      m.jumpTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 0 : 50, bearing: 0, padding: pad(0.42) });
     });
 
     const solarTimer = window.setInterval(() => {
@@ -308,7 +308,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
         baseVisibility.set(layer.id, isClutter(layer.id) || layer.id === "building" ? "none" : "visible");
       }
       applyStyleMode(m, styleMode, baseVisibility);
-      m.easeTo({ pitch: styleMode === "satellite" ? 25 : 50, duration: 600 });
+      m.easeTo({ pitch: styleMode === "satellite" ? 0 : 50, duration: 600 });
     });
   }, [styleMode]);
 
@@ -318,7 +318,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
       located.current = true;
       const m = map.current;
       void ready.current?.then(() => {
-        m?.flyTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 25 : 50, duration: 1600, padding: pad(0.42) });
+        m?.flyTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 0 : 50, duration: 1600, padding: pad(0.42) });
       });
     }
   }, [me]);
@@ -356,7 +356,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
   }, [places, selectedPlace, onPlace]);
 
   useEffect(() => {
-    if (focus && map.current) map.current.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? 17, pitch: styleModeRef.current === "satellite" ? 25 : 50, duration: 1200, padding: pad(0.3) });
+    if (focus && map.current) map.current.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? 17, pitch: styleModeRef.current === "satellite" ? 0 : 50, duration: 1200, padding: pad(0.3) });
   }, [focus]);
 
   useEffect(() => {
