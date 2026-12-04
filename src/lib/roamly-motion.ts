@@ -32,5 +32,5 @@ export function motionEvidence(previous: ActivityEvidence | null, kmh: number, t
 }
 
 export function confirmedActivity(evidence: ActivityEvidence, timestamp: number): ActivityId | null {
-  return evidence.count >= 3 && timestamp - evidence.since >= 6000 ? evidence.activity : null;
+  return evidence.count >= 2 && timestamp - evidence.since >= 6000 ? evidence.activity : null;
 }

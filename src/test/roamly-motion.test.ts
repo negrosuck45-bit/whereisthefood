@@ -26,7 +26,7 @@ describe("GPS speed and activity estimates", () => {
   it("does not derive speed across stale samples", () => {
     expect(gpsSpeed({ ...fix, lng: 0.001, timestamp: 61000 }, fix)).toBeNull();
   });
-  it("requires three consistent readings over six seconds before switching activity", () => {
+  it("requires sustained readings over six seconds before switching activity", () => {
     const first = motionEvidence(null, 5, 1000);
     const second = motionEvidence(first, 5, 4000);
     expect(confirmedActivity(second, 4000)).toBeNull();
@@ -34,5 +34,12 @@ describe("GPS speed and activity estimates", () => {
     expect(confirmedActivity(third, 7000)).toBe("walking");
     const spike = motionEvidence(third, 240, 10000);
     expect(confirmedActivity(spike, 10000)).toBeNull();
+  });
+  it("detects walking at the screenshot's 3.2 km/h without retaining a stationary label", () => {
+    const stationary = motionEvidence(null, 0.4, 1000);
+    const moving = motionEvidence(stationary, 3.2, 8000);
+    expect(confirmedActivity(moving, 8000)).toBeNull();
+    const confirmed = motionEvidence(moving, 3.2, 15000);
+    expect(confirmedActivity(confirmed, 15000)).toBe("walking");
   });
 });

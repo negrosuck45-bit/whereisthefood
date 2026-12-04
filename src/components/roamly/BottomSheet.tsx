@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 
 export type Snap = "peek" | "half" | "full";
 
@@ -10,10 +11,11 @@ export function BottomSheet({ snap, onSnap, children, peekContent }: { snap: Sna
 
   useEffect(() => { const u = () => setVh(window.innerHeight); u(); window.addEventListener("resize", u); return () => window.removeEventListener("resize", u); }, []);
 
-  const tops: Record<Snap, number> = { full: 64, half: Math.round(vh * 0.48), peek: vh - 132 };
+  const tops: Record<Snap, number> = { full: 80, half: Math.round(vh * 0.62), peek: vh - 104 };
   const top = drag ?? tops[snap];
 
   const down = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('[data-sheet-action]')) return;
     start.current = { y: e.clientY, top: tops[snap], t: Date.now() };
   };
   const move = (e: React.PointerEvent) => {
@@ -30,7 +32,7 @@ export function BottomSheet({ snap, onSnap, children, peekContent }: { snap: Sna
     const v = (e.clientY - s.y) / Math.max(1, Date.now() - s.t);
     const order: Snap[] = ["full", "half", "peek"];
     let next: Snap;
-    if (Math.abs(v) > 0.5) { const i = order.indexOf(snap); next = order[Math.max(0, Math.min(2, i + (v > 0 ? 1 : -1)))]!; }
+    if (Math.abs(v) > 0.5) { const i = order.indexOf(snap); next = order[Math.max(0, Math.min(2, i + (v > 0 ? 1 : -1)))] ?? "peek"; }
     else next = order.reduce((b, k) => (Math.abs(tops[k] - drag) < Math.abs(tops[b] - drag) ? k : b), "half" as Snap);
     setDrag(null); onSnap(next);
   };
@@ -42,17 +44,17 @@ export function BottomSheet({ snap, onSnap, children, peekContent }: { snap: Sna
       style={{ top, transition: drag === null ? "top 420ms cubic-bezier(.2,.9,.25,1)" : "none" }}
     >
       <div className="shrink-0 cursor-grab touch-none select-none" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-      <button
+      <Button variant="ghost"
         type="button"
         aria-label={snap === "peek" ? "Show panel" : "Hide panel"}
         onClick={() => onSnap(snap === "peek" ? "half" : "peek")}
-        className="flex w-full shrink-0 justify-center pt-3 pb-2"
+        className="flex h-7 w-full shrink-0 justify-center rounded-none p-0 hover:bg-transparent"
       >
         <span className="h-1.5 w-10 rounded-full bg-border" />
-      </button>
+      </Button>
       <div className="px-5 pb-3">{peekContent}</div>
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-10">
+      <div ref={scroller} hidden={snap === "peek" && drag === null} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-10">
         {children}
       </div>
     </section>

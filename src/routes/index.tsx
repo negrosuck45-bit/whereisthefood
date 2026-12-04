@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { BottomSheet, type Snap } from "@/components/roamly/BottomSheet";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { Settings2, Users, MapPin, Navigation, Layers, LocateFixed, X } from "lucide-react";
 import { useLiveMotion } from "@/hooks/use-live-motion";
 import {
   ACTIVITIES, DEFAULT_CENTER, activityOf, distanceKm, friendsAround,
@@ -47,11 +48,12 @@ function Index() {
   const [activity, setActivity] = useState<ActivityId>("walking");
   const [automatic, setAutomatic] = useState(true);
   const motion = useLiveMotion(loc === "locating" || loc === "live");
-  const displayedActivity = automatic ? motion.activity ?? "chilling" : activity;
+  const displayedActivity = automatic ? motion.activity : activity;
   const [nearbyCenter, setNearbyCenter] = useState<LngLat>(DEFAULT_CENTER);
   const [routeCenter, setRouteCenter] = useState<LngLat>(DEFAULT_CENTER);
   const [note, setNote] = useState("");
   const [picker, setPicker] = useState(false);
+  const [panelView, setPanelView] = useState<"people" | "nearby">("people");
   const [cat, setCat] = useState<Category>("food");
   const [focus, setFocus] = useState<(LngLat & { zoom?: number; key: number }) | null>(null);
   const [friendId, setFriendId] = useState<string | null>(null);
@@ -100,7 +102,8 @@ function Index() {
   const sorted = useMemo(() => [...places].sort((a, b) => distanceKm(me, a) - distanceKm(me, b)).slice(0, 25), [places, me]);
   const place = places.find((p) => p.id === placeId) ?? null;
   const friend = friends.find((f) => f.id === friendId);
-  const myAct = activityOf(displayedActivity);
+  const myAct = activityOf(displayedActivity ?? "chilling");
+  const activityLabel = automatic ? (loc !== "live" ? "Location off" : !motion.activity ? "Updating activity…" : motion.activity === "chilling" ? "Stationary" : myAct.label) : myAct.label;
 
   // real street route
   useEffect(() => {
@@ -126,17 +129,18 @@ function Index() {
     <main className="relative h-dvh w-full overflow-hidden bg-muted font-sans text-foreground">
       <ClientOnly fallback={<MapFallback />}>
         <Suspense fallback={<MapFallback />}>
-          <RoamlyMap me={me} myActivity={displayedActivity} friends={friends} places={sorted} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} styleMode={styleMode} onFriend={openFriend} onPlace={openPlace} />
+          <RoamlyMap me={me} myActivity={displayedActivity} friends={friends} places={panelView === "nearby" ? sorted : sorted.filter((p) => p.id === placeId)} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} styleMode={styleMode} onFriend={openFriend} onPlace={openPlace} />
         </Suspense>
       </ClientOnly>
 
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 mx-auto flex max-w-xl items-center justify-between p-4">
         <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-card/90 py-2 pr-4 pl-2 shadow-float backdrop-blur-md">
           <span className="grid size-8 place-items-center rounded-full bg-primary font-display text-sm font-extrabold text-primary-foreground">r</span>
-          <span className="font-display text-base font-bold tracking-tight">roamly</span>
+          <span className="font-display text-base font-bold">roamly</span>
           {loc === "live" && !motion.error && <span className="ml-1 flex items-center gap-1 text-xs font-semibold text-success"><span className="size-1.5 rounded-full bg-success" />Live</span>}
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
+          <Button variant="ghost" size="icon" aria-label="Activity settings" title="Activity settings" onClick={() => { setPicker((v) => !v); setSnap("full"); }} className="size-11 rounded-full bg-card/95 shadow-float"><Settings2 /></Button>
           <Button variant="ghost" size="icon" type="button" aria-label={styleMode === "satellite" ? "Switch to street map" : "Switch to satellite view"} aria-pressed={styleMode === "satellite"} title={styleMode === "satellite" ? "Street map" : "Satellite view"}
             onClick={() => { clear(); setStyleMode((value) => value === "satellite" ? "streets" : "satellite"); }}
             className="grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95">
@@ -163,14 +167,14 @@ function Index() {
               className="mt-6 h-auto w-full rounded-2xl py-3.5 font-semibold transition active:scale-[0.98] disabled:opacity-70">
               {loc === "locating" ? "Finding you…" : "Allow location"}
             </Button>
-            <button type="button" onClick={() => setLoc("demo")} className="mt-2 w-full py-2.5 text-sm font-semibold text-muted-foreground">Not now · explore London</button>
+            <Button variant="ghost" type="button" onClick={() => setLoc("demo")} className="mt-2 w-full py-2.5 text-sm font-semibold text-muted-foreground">Not now · explore London</Button>
           </div>
         </div>
       )}
 
       {/* selection card */}
       {(friend || place) && (
-        <div className="absolute inset-x-0 z-10 mx-auto max-w-xl px-4 animate-in fade-in slide-in-from-bottom-2" style={snap === "peek" ? { bottom: 148 } : { top: 76 }}>
+        <div className="absolute inset-x-0 z-10 mx-auto max-w-xl px-4 animate-in fade-in slide-in-from-bottom-2" style={{ bottom: snap === "peek" ? 120 : "calc(38% + 16px)" }}>
           <div className="rounded-3xl bg-card p-3 shadow-float">
             <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
               {friend ? (
@@ -190,16 +194,16 @@ function Index() {
                   </div>
                 </>
               )}
-              <button type="button" aria-label="Close" onClick={clear} className="grid size-9 place-items-center rounded-full bg-secondary text-muted-foreground">✕</button>
+              <Button variant="ghost" type="button" aria-label="Close" onClick={clear} className="grid size-9 place-items-center rounded-full bg-secondary text-muted-foreground">✕</Button>
             </div>
             {place && (
               <div className="mt-3 flex items-center gap-2">
                 <div className="flex rounded-full bg-secondary p-1">
                   {MODES.map((m) => (
-                    <button key={m.id} type="button" onClick={() => setMode(m.id)} aria-pressed={mode === m.id}
+                    <Button variant="ghost" key={m.id} type="button" onClick={() => setMode(m.id)} aria-pressed={mode === m.id}
                       className={`rounded-full px-3 py-1.5 text-sm font-semibold transition ${mode === m.id ? "bg-card shadow-float" : "text-muted-foreground"}`}>
                       {m.emoji}<span className="sr-only"> {m.label}</span>
-                    </button>
+                    </Button>
                   ))}
                 </div>
                 <div className="min-w-0 flex-1 text-right">
@@ -220,66 +224,55 @@ function Index() {
         onSnap={setSnap}
         peekContent={
           <div className="flex items-center gap-3">
-            <button type="button" onClick={() => { setPicker(true); setSnap("full"); }} className="grid size-12 shrink-0 place-items-center rounded-full bg-secondary text-2xl transition active:scale-95" aria-label="Change your status">{myAct.emoji}</button>
+            <Button data-sheet-action variant="ghost" size="icon" type="button" onClick={() => { setPicker(true); setSnap("full"); }} className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-xl" aria-label="Change your status">{displayedActivity ? (displayedActivity === "chilling" && automatic ? <LocateFixed /> : myAct.emoji) : <Navigation />}</Button>
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-muted-foreground">{automatic ? "Auto · estimated" : "Manual status"}</p>
-              <p className="truncate font-display text-lg font-bold">{note || (automatic && !motion.activity ? (loc === "live" ? "Detecting…" : "Location off") : myAct.label)}</p>
+              <p className="text-xs font-semibold text-muted-foreground">{automatic ? "You · automatic" : "You · manual"}</p>
+              <p className="truncate font-display text-lg font-bold">{automatic ? activityLabel : note || activityLabel}</p>
             </div>
             <div className="w-20 shrink-0 text-right" aria-label="Your speed" aria-live="polite">
               <p className="font-display text-xl font-bold tabular-nums">{motion.kmh === null ? "—" : motion.kmh.toFixed(1)}</p>
-              <p className="text-[11px] text-muted-foreground">km/h · GPS</p>
+              <p className="text-[11px] text-muted-foreground">km/h</p>
             </div>
           </div>
         }
       >
-        <section className="mt-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold">Your activity</h2>
-            <button type="button" onClick={() => setPicker((v) => !v)} className="text-sm font-semibold text-primary">{picker ? "Done" : "Edit"}</button>
-          </div>
-          <div className="mt-3 flex items-center justify-between border-b border-border pb-3">
-            <label htmlFor="automatic-activity" className="text-sm font-medium">Auto-detect activity</label>
-            <Switch id="automatic-activity" checked={automatic} onCheckedChange={setAutomatic} />
-          </div>
-          {motion.error && loc === "live" && <p role="status" className="mt-2 text-xs text-muted-foreground">{motion.error}</p>}
-          {loc === "demo" && <Button variant="link" className="mt-2 h-auto px-0" onClick={askLocation}>Enable live speed</Button>}
-          {automatic && loc === "live" && <p className="mt-2 text-xs text-muted-foreground">{motion.kmh === null ? "Waiting for accurate GPS speed" : `GPS accuracy ±${Math.round(motion.fix?.accuracy ?? 0)} m`}</p>}
-          {picker ? (
-            <div className="mt-3 space-y-3 animate-in fade-in">
-              <div className="grid grid-cols-5 gap-2">
-                {ACTIVITIES.map((a) => (
-                  <Button variant="ghost" key={a.id} type="button" onClick={() => { setActivity(a.id); setAutomatic(false); }} aria-pressed={!automatic && activity === a.id}
-                    className={`flex h-auto flex-col items-center gap-1 rounded-2xl px-0 py-2.5 text-[11px] font-semibold transition active:scale-95 ${!automatic && activity === a.id ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>
-                    <span className="text-xl">{a.emoji}</span>{a.label}
-                  </Button>
-                ))}
-              </div>
-              <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 40))} placeholder="Add a note (e.g. grabbing coffee)"
-                className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-hidden focus:border-ring" />
+        {picker ? (
+          <section className="mt-2">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-base font-bold">Activity settings</h2>
+              <Button variant="ghost" size="icon" aria-label="Close activity settings" onClick={() => { setPicker(false); setSnap("half"); }}><X /></Button>
             </div>
-          ) : (
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-              {ACTIVITIES.slice(0, 6).map((a) => (
-                <Button variant="ghost" key={a.id} type="button" onClick={() => { setActivity(a.id); setAutomatic(false); }} aria-pressed={!automatic && activity === a.id}
-                  className={`h-auto shrink-0 rounded-full px-3.5 py-2 text-sm font-semibold transition ${!automatic && activity === a.id ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>
-                  {a.emoji} {a.label}
-                </Button>
+            <div className="mt-3 flex items-center justify-between border-b border-border pb-4">
+              <div><label htmlFor="automatic-activity" className="text-sm font-semibold">Automatic activity</label><p className="mt-1 text-xs text-muted-foreground">Estimated from GPS speed</p></div>
+              <Switch id="automatic-activity" checked={automatic} onCheckedChange={setAutomatic} />
+            </div>
+            {motion.error && <p role="status" className="mt-3 text-xs text-muted-foreground">{motion.error}</p>}
+            {loc === "demo" && <Button variant="link" className="mt-2 px-0" onClick={askLocation}>Enable location</Button>}
+            <h3 className="mt-5 text-xs font-semibold text-muted-foreground">Manual status</h3>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {ACTIVITIES.map((a) => (
+                <Button variant={!automatic && activity === a.id ? "default" : "secondary"} key={a.id} onClick={() => { setActivity(a.id); setAutomatic(false); }} aria-pressed={!automatic && activity === a.id} className="h-16 flex-col gap-1 rounded-lg px-1 text-xs"><span className="text-xl">{a.emoji}</span>{a.label}</Button>
               ))}
             </div>
-          )}
-        </section>
-
-        <section className="mt-7">
+            {!automatic && <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 40))} placeholder="Add a note" className="mt-4 w-full rounded-lg border border-input bg-background px-3 py-3 text-sm" />}
+          </section>
+        ) : (
+          <>
+          <div className="mt-1 grid grid-cols-2 border-b border-border" role="tablist" aria-label="Map panel">
+            <Button variant="ghost" role="tab" aria-selected={panelView === "people"} onClick={() => setPanelView("people")} className={`h-11 rounded-none border-b-2 ${panelView === "people" ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}><Users />People</Button>
+            <Button variant="ghost" role="tab" aria-selected={panelView === "nearby"} onClick={() => setPanelView("nearby")} className={`h-11 rounded-none border-b-2 ${panelView === "nearby" ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}><MapPin />Nearby</Button>
+          </div>
+        {panelView === "nearby" && <section className="mt-4">
           <div className="flex items-baseline justify-between">
             <h2 className="font-display text-lg font-bold">Nearby</h2>
             <span className="text-xs text-muted-foreground">{placesState === "live" ? `${sorted.length} places · live` : placesState === "sample" ? "Sample places" : ""}</span>
           </div>
           <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
             {CATS.map((c) => (
-              <button key={c.id} type="button" onClick={() => { setCat(c.id); setPlaceId(null); }} aria-pressed={cat === c.id}
+              <Button variant="ghost" key={c.id} type="button" onClick={() => { setCat(c.id); setPlaceId(null); }} aria-pressed={cat === c.id}
                 className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold transition ${cat === c.id ? "border-foreground bg-foreground text-background" : "border-border bg-card text-foreground"}`}>
                 {c.label}
-              </button>
+              </Button>
             ))}
           </div>
           <ul className="mt-3 space-y-2">
@@ -287,28 +280,28 @@ function Index() {
             {placesState !== "loading" && sorted.length === 0 && <li className="py-6 text-center text-sm text-muted-foreground">Nothing found close by.</li>}
             {placesState !== "loading" && sorted.map((p) => (
               <li key={p.id}>
-                <button type="button" onClick={() => openPlace(p.id)}
-                  className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl p-3 text-left transition active:scale-[0.99] ${placeId === p.id ? "bg-accent ring-1 ring-primary/30" : "bg-secondary/60"}`}>
+                <Button variant="ghost" type="button" onClick={() => openPlace(p.id)}
+                  className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg p-3 text-left transition active:scale-[0.99] ${placeId === p.id ? "bg-accent ring-1 ring-primary/30" : "bg-secondary/60"}`}>
                   <span className="grid size-11 place-items-center rounded-xl bg-card text-xl">{p.emoji}</span>
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">{p.name}</span>
                     {now && <StatusText hours={p.hours} now={now} extra={p.cuisine} />}
                   </span>
                   <span className="text-right text-xs font-semibold text-muted-foreground">{fmtDist(distanceKm(me, p) * 1000)}</span>
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
-        </section>
+        </section>}
 
-        <section className="mt-7">
-          <h2 className="font-display text-lg font-bold">Your people</h2>
+        {panelView === "people" && <section className="mt-4">
+          <div className="flex items-center justify-between"><h2 className="font-display text-base font-bold">Your people</h2><span className="text-xs text-muted-foreground">Sample people</span></div>
           <ul className="mt-2 divide-y divide-border">
             {friends.map((f) => {
               const a = activityOf(f.activity);
               return (
                 <li key={f.id}>
-                  <button type="button" onClick={() => openFriend(f.id)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-3 text-left">
+                  <Button variant="ghost" type="button" onClick={() => openFriend(f.id)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-3 text-left">
                     <span className="relative">
                       <img src={f.avatar} alt="" className="size-12 rounded-full object-cover" />
                       <span className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full bg-card text-sm shadow-float">{a.emoji}</span>
@@ -318,13 +311,13 @@ function Index() {
                       <span className="block truncate text-sm text-muted-foreground">{a.label} · {f.heading}</span>
                     </span>
                     <span className="text-right text-xs text-muted-foreground">{fmtDist(distanceKm(me, f) * 1000)}<br />{f.updated}</span>
-                  </button>
+                  </Button>
                 </li>
               );
             })}
           </ul>
-          <p className="mt-4 text-center text-xs text-muted-foreground">Friends are sample people. Places, hours and routes © OpenStreetMap contributors.</p>
-        </section>
+        </section>}
+        </>)}
       </BottomSheet>
     </main>
   );

@@ -22,7 +22,7 @@ export function useLiveMotion(enabled: boolean) {
       lastUpdate = Date.now();
       if (kmh !== null) {
         evidence = motionEvidence(evidence, kmh, fix.timestamp);
-        detected = confirmedActivity(evidence, fix.timestamp) ?? detected;
+        detected = confirmedActivity(evidence, fix.timestamp);
       } else { evidence = null; detected = null; }
       setMotion({ fix, kmh, activity: detected, error: null });
     }, (error) => {
