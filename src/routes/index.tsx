@@ -1,6 +1,9 @@
 import { createFileRoute, ClientOnly } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomSheet, type Snap } from "@/components/roamly/BottomSheet";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { useLiveMotion } from "@/hooks/use-live-motion";
 import {
   ACTIVITIES, DEFAULT_CENTER, activityOf, distanceKm, friendsAround,
   type ActivityId, type Category, type LngLat, type Place,
@@ -42,6 +45,11 @@ function Index() {
   const [loc, setLoc] = useState<LocState>("ask");
   const [me, setMe] = useState<LngLat>(DEFAULT_CENTER);
   const [activity, setActivity] = useState<ActivityId>("walking");
+  const [automatic, setAutomatic] = useState(true);
+  const motion = useLiveMotion(loc === "locating" || loc === "live");
+  const displayedActivity = automatic ? motion.activity ?? "chilling" : activity;
+  const [nearbyCenter, setNearbyCenter] = useState<LngLat>(DEFAULT_CENTER);
+  const [routeCenter, setRouteCenter] = useState<LngLat>(DEFAULT_CENTER);
   const [note, setNote] = useState("");
   const [picker, setPicker] = useState(false);
   const [cat, setCat] = useState<Category>("food");
@@ -62,40 +70,48 @@ function Index() {
   const askLocation = () => {
     if (!("geolocation" in navigator)) { setLoc("demo"); return; }
     setLoc("locating");
-    navigator.geolocation.getCurrentPosition(
-      (p) => { setMe({ lng: p.coords.longitude, lat: p.coords.latitude }); setLoc("live"); },
-      () => setLoc("demo"),
-      { enableHighAccuracy: true, timeout: 12000 },
-    );
   };
+
+  useEffect(() => {
+    const fix = motion.fix;
+    if (!fix) return;
+    setLoc("live");
+    setMe({ lng: fix.lng, lat: fix.lat });
+    setNearbyCenter((old) => distanceKm(old, fix) > 0.25 ? { lng: fix.lng, lat: fix.lat } : old);
+    setRouteCenter((old) => distanceKm(old, fix) > 0.05 ? { lng: fix.lng, lat: fix.lat } : old);
+  }, [motion.fix]);
+
+  useEffect(() => {
+    if (motion.error === "Location permission denied." || (loc === "locating" && motion.error)) setLoc("demo");
+  }, [motion.error, loc]);
 
   // nearby places
   useEffect(() => {
     if (loc === "ask" || loc === "locating") return;
     const ac = new AbortController();
     setPlacesState("loading");
-    fetchNearby(me, cat, ac.signal)
+    fetchNearby(nearbyCenter, cat, ac.signal)
       .then((ps) => { setPlaces(ps); setPlacesState("live"); })
-      .catch(() => { if (!ac.signal.aborted) { setPlaces(samplePlaces(me, cat)); setPlacesState("sample"); } });
+      .catch(() => { if (!ac.signal.aborted) { setPlaces(samplePlaces(nearbyCenter, cat)); setPlacesState("sample"); } });
     return () => ac.abort();
-  }, [me, cat, loc]);
+  }, [nearbyCenter, cat, loc]);
 
   const friends = useMemo(() => friendsAround(me), [me]);
   const sorted = useMemo(() => [...places].sort((a, b) => distanceKm(me, a) - distanceKm(me, b)).slice(0, 25), [places, me]);
   const place = places.find((p) => p.id === placeId) ?? null;
   const friend = friends.find((f) => f.id === friendId);
-  const myAct = activityOf(activity);
+  const myAct = activityOf(displayedActivity);
 
   // real street route
   useEffect(() => {
     if (!place) { setRoute(null); setRouteState("idle"); return; }
     const ac = new AbortController();
     setRouteState("loading");
-    fetchRoute(me, place, mode, ac.signal)
+    fetchRoute(routeCenter, place, mode, ac.signal)
       .then((r) => { setRoute(r); setRouteState("idle"); })
       .catch(() => { if (!ac.signal.aborted) { setRoute(null); setRouteState("error"); } });
     return () => ac.abort();
-  }, [place, mode, me]);
+  }, [place, mode, routeCenter]);
 
   const flyTo = (p: LngLat, zoom?: number) => { focusKey.current += 1; setFocus({ ...p, ...(zoom ? { zoom } : {}), key: focusKey.current }); };
 
@@ -110,7 +126,7 @@ function Index() {
     <main className="relative h-dvh w-full overflow-hidden bg-muted font-sans text-foreground">
       <ClientOnly fallback={<MapFallback />}>
         <Suspense fallback={<MapFallback />}>
-          <RoamlyMap me={me} myActivity={activity} friends={friends} places={sorted} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} styleMode={styleMode} onFriend={openFriend} onPlace={openPlace} />
+          <RoamlyMap me={me} myActivity={displayedActivity} friends={friends} places={sorted} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} styleMode={styleMode} onFriend={openFriend} onPlace={openPlace} />
         </Suspense>
       </ClientOnly>
 
@@ -118,19 +134,19 @@ function Index() {
         <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-card/90 py-2 pr-4 pl-2 shadow-float backdrop-blur-md">
           <span className="grid size-8 place-items-center rounded-full bg-primary font-display text-sm font-extrabold text-primary-foreground">r</span>
           <span className="font-display text-base font-bold tracking-tight">roamly</span>
-          {loc === "live" && <span className="ml-1 flex items-center gap-1 text-xs font-semibold text-success"><span className="size-1.5 rounded-full bg-success" />Live</span>}
+          {loc === "live" && !motion.error && <span className="ml-1 flex items-center gap-1 text-xs font-semibold text-success"><span className="size-1.5 rounded-full bg-success" />Live</span>}
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
-          <button type="button" aria-label={styleMode === "satellite" ? "Switch to street map" : "Switch to satellite view"} aria-pressed={styleMode === "satellite"} title={styleMode === "satellite" ? "Street map" : "Satellite view"}
+          <Button variant="ghost" size="icon" type="button" aria-label={styleMode === "satellite" ? "Switch to street map" : "Switch to satellite view"} aria-pressed={styleMode === "satellite"} title={styleMode === "satellite" ? "Street map" : "Satellite view"}
             onClick={() => { clear(); setStyleMode((value) => value === "satellite" ? "streets" : "satellite"); }}
             className="grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="size-5 text-primary"><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>
-          </button>
-          <button type="button" aria-label="Center on me"
-            onClick={() => { clear(); if (loc === "demo") askLocation(); else flyTo(me, 16.5); }}
+          </Button>
+          <Button variant="ghost" size="icon" type="button" aria-label="Center on me"
+            onClick={() => { clear(); if (loc === "demo") askLocation(); else flyTo(me, 17); }}
             className="grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95">
             <svg viewBox="0 0 24 24" className="size-5 fill-primary"><path d="M21 3 3 10.5l7.5 2.9L13.4 21 21 3Z" /></svg>
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -143,10 +159,10 @@ function Index() {
             </div>
             <h1 className="mt-4 font-display text-2xl font-extrabold tracking-tight">Share your location</h1>
             <p className="mt-2 text-sm text-muted-foreground">So we can show places around you, what's open right now, and real routes to get there.</p>
-            <button type="button" onClick={askLocation} disabled={loc === "locating"}
-              className="mt-6 w-full rounded-2xl bg-primary py-3.5 font-semibold text-primary-foreground transition active:scale-[0.98] disabled:opacity-70">
+            <Button type="button" onClick={askLocation} disabled={loc === "locating"}
+              className="mt-6 h-auto w-full rounded-2xl py-3.5 font-semibold transition active:scale-[0.98] disabled:opacity-70">
               {loc === "locating" ? "Finding you…" : "Allow location"}
-            </button>
+            </Button>
             <button type="button" onClick={() => setLoc("demo")} className="mt-2 w-full py-2.5 text-sm font-semibold text-muted-foreground">Not now · explore London</button>
           </div>
         </div>
@@ -206,32 +222,36 @@ function Index() {
           <div className="flex items-center gap-3">
             <button type="button" onClick={() => { setPicker(true); setSnap("full"); }} className="grid size-12 shrink-0 place-items-center rounded-full bg-secondary text-2xl transition active:scale-95" aria-label="Change your status">{myAct.emoji}</button>
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">You're</p>
-              <p className="truncate font-display text-lg font-bold">{note || myAct.label}</p>
+              <p className="text-xs font-semibold text-muted-foreground">{automatic ? "Auto · estimated" : "Manual status"}</p>
+              <p className="truncate font-display text-lg font-bold">{note || (automatic && !motion.activity ? (loc === "live" ? "Detecting…" : "Location off") : myAct.label)}</p>
             </div>
-            <div className="flex -space-x-2">
-              {friends.map((f) => (
-                <button key={f.id} type="button" onClick={() => openFriend(f.id)} aria-label={`Show ${f.name}`}>
-                  <img src={f.avatar} alt="" className="size-9 rounded-full border-2 border-card object-cover" />
-                </button>
-              ))}
+            <div className="w-20 shrink-0 text-right" aria-label="Your speed" aria-live="polite">
+              <p className="font-display text-xl font-bold tabular-nums">{motion.kmh === null ? "—" : motion.kmh.toFixed(1)}</p>
+              <p className="text-[11px] text-muted-foreground">km/h · GPS</p>
             </div>
           </div>
         }
       >
         <section className="mt-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold">Set your status</h2>
+            <h2 className="font-display text-lg font-bold">Your activity</h2>
             <button type="button" onClick={() => setPicker((v) => !v)} className="text-sm font-semibold text-primary">{picker ? "Done" : "Edit"}</button>
           </div>
+          <div className="mt-3 flex items-center justify-between border-b border-border pb-3">
+            <label htmlFor="automatic-activity" className="text-sm font-medium">Auto-detect activity</label>
+            <Switch id="automatic-activity" checked={automatic} onCheckedChange={setAutomatic} />
+          </div>
+          {motion.error && loc === "live" && <p role="status" className="mt-2 text-xs text-muted-foreground">{motion.error}</p>}
+          {loc === "demo" && <Button variant="link" className="mt-2 h-auto px-0" onClick={askLocation}>Enable live speed</Button>}
+          {automatic && loc === "live" && <p className="mt-2 text-xs text-muted-foreground">{motion.kmh === null ? "Waiting for accurate GPS speed" : `GPS accuracy ±${Math.round(motion.fix?.accuracy ?? 0)} m`}</p>}
           {picker ? (
             <div className="mt-3 space-y-3 animate-in fade-in">
               <div className="grid grid-cols-5 gap-2">
                 {ACTIVITIES.map((a) => (
-                  <button key={a.id} type="button" onClick={() => setActivity(a.id)} aria-pressed={activity === a.id}
-                    className={`flex flex-col items-center gap-1 rounded-2xl py-2.5 text-[11px] font-semibold transition active:scale-95 ${activity === a.id ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>
+                  <Button variant="ghost" key={a.id} type="button" onClick={() => { setActivity(a.id); setAutomatic(false); }} aria-pressed={!automatic && activity === a.id}
+                    className={`flex h-auto flex-col items-center gap-1 rounded-2xl px-0 py-2.5 text-[11px] font-semibold transition active:scale-95 ${!automatic && activity === a.id ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>
                     <span className="text-xl">{a.emoji}</span>{a.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
               <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 40))} placeholder="Add a note (e.g. grabbing coffee)"
@@ -240,10 +260,10 @@ function Index() {
           ) : (
             <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
               {ACTIVITIES.slice(0, 6).map((a) => (
-                <button key={a.id} type="button" onClick={() => setActivity(a.id)} aria-pressed={activity === a.id}
-                  className={`shrink-0 rounded-full px-3.5 py-2 text-sm font-semibold transition ${activity === a.id ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>
+                <Button variant="ghost" key={a.id} type="button" onClick={() => { setActivity(a.id); setAutomatic(false); }} aria-pressed={!automatic && activity === a.id}
+                  className={`h-auto shrink-0 rounded-full px-3.5 py-2 text-sm font-semibold transition ${!automatic && activity === a.id ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>
                   {a.emoji} {a.label}
-                </button>
+                </Button>
               ))}
             </div>
           )}

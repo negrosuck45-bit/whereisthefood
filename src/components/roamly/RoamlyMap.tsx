@@ -177,15 +177,16 @@ function setSolarAppearance(map: maplibregl.Map, mode: MapStyleMode) {
     "atmosphere-blend": 0.75,
   });
   map.setPaintProperty("roamly-3d", "fill-extrusion-color", night ? "#34403b" : mode === "satellite" ? "#d8ddd5" : "#e3e7df");
-  map.setPaintProperty("roamly-3d", "fill-extrusion-opacity", mode === "satellite" ? (night ? 0.55 : 0.28) : 0.9);
-  map.setPaintProperty("roamly-3d-lights", "fill-extrusion-opacity", darkness * (mode === "satellite" ? 0.32 : 0.55));
+  map.setPaintProperty("roamly-3d", "fill-extrusion-opacity", mode === "satellite" ? 0 : 0.9);
+  map.setPaintProperty("roamly-3d-lights", "fill-extrusion-opacity", mode === "satellite" ? 0 : darkness * 0.55);
 }
 
 function applyStyleMode(map: maplibregl.Map, mode: MapStyleMode, baseVisibility: Map<string, "visible" | "none">) {
   for (const [id, original] of baseVisibility) {
     if (!map.getLayer(id)) continue;
-    const layer = map.getLayer(id)!;
-    const visible = mode === "satellite" ? (layer.type === "symbol" && !isClutter(id)) || layer.type === "background" : original === "visible";
+    const layer = map.getLayer(id);
+    if (!layer) continue;
+    const visible = mode === "satellite" ? (layer.type === "symbol" && /place|water_name/.test(id)) || layer.type === "background" : original === "visible";
     map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
   }
   map.setLayoutProperty("satellite", "visibility", mode === "satellite" ? "visible" : "none");
@@ -200,6 +201,8 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
   const placeMarkers = useRef<maplibregl.Marker[]>([]);
   const ready = useRef<Promise<void> | null>(null);
   const styleModeRef = useRef(styleMode);
+  const initialPosition = useRef(me);
+  const located = useRef(false);
 
   useEffect(() => {
     if (!el.current) return;
@@ -208,12 +211,14 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
     const m = new maplibregl.Map({
       container: el.current,
       style: "https://tiles.openfreemap.org/styles/positron",
-      center: [me.lng, me.lat], zoom: 1.6, attributionControl: { compact: true },
+      center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 25 : 50, attributionControl: { compact: true },
       maxPitch: 75,
     });
     map.current = m;
     ready.current = new Promise((resolve) => m.on("load", () => resolve()));
-    m.on("style.load", () => m.setProjection({ type: "globe" }));
+    const updateProjection = () => m.setProjection({ type: m.getZoom() < 6 ? "globe" : "mercator" });
+    m.on("style.load", updateProjection);
+    m.on("zoomend", updateProjection);
     m.on("load", () => {
       const baseVisibility = new Map<string, "visible" | "none">();
       const style = m.getStyle();
@@ -230,7 +235,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
         maxzoom: 19,
         attribution: "Esri, Maxar, Earthstar Geographics, and the GIS User Community",
       });
-      m.addLayer({ id: "satellite", type: "raster", source: "satellite", paint: { "raster-saturation": -0.12, "raster-contrast": 0.04, "raster-fade-duration": 180 } }, firstSymbol);
+      m.addLayer({ id: "satellite", type: "raster", source: "satellite", paint: { "raster-saturation": 0, "raster-contrast": 0, "raster-fade-duration": 180 } }, firstSymbol);
       m.addSource("daylight-shade", { type: "raster", tiles: daylightTiles("shade", initialTime), tileSize: TILE_SIZE, maxzoom: 10 });
       m.addLayer({
         id: "daylight-shade", type: "raster", source: "daylight-shade",
@@ -271,7 +276,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
       m.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#3f7a5c", "line-width": 6 } }, firstSymbol);
       applyStyleMode(m, styleModeRef.current, baseVisibility);
       m.on("moveend", () => setSolarAppearance(m, styleModeRef.current));
-      m.flyTo({ center: [me.lng, me.lat], zoom: 16, pitch: 55, bearing: -20, duration: 3500, essential: true, padding: pad(0.42) });
+      m.jumpTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 25 : 50, bearing: 0, padding: pad(0.42) });
     });
 
     const solarTimer = window.setInterval(() => {
@@ -303,12 +308,19 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
         baseVisibility.set(layer.id, isClutter(layer.id) || layer.id === "building" ? "none" : "visible");
       }
       applyStyleMode(m, styleMode, baseVisibility);
+      m.easeTo({ pitch: styleMode === "satellite" ? 25 : 50, duration: 600 });
     });
   }, [styleMode]);
 
   useEffect(() => {
     meMarker.current?.setLngLat([me.lng, me.lat]);
-    map.current?.flyTo({ center: [me.lng, me.lat], zoom: 16, pitch: 55, duration: 2000, essential: true, padding: pad(0.42) });
+    if (!located.current && (me.lng !== initialPosition.current.lng || me.lat !== initialPosition.current.lat)) {
+      located.current = true;
+      const m = map.current;
+      void ready.current?.then(() => {
+        m?.flyTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 25 : 50, duration: 1600, padding: pad(0.42) });
+      });
+    }
   }, [me]);
 
   useEffect(() => {
@@ -332,7 +344,8 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
   useEffect(() => {
     const m = map.current; if (!m) return;
     placeMarkers.current.forEach((p) => p.remove());
-    placeMarkers.current = places.map((p) => {
+    const visiblePlaces = places.filter((p, index) => index < 6 || p.id === selectedPlace);
+    placeMarkers.current = visiblePlaces.map((p) => {
       const d = document.createElement("button");
       d.className = `roamly-place${selectedPlace === p.id ? " is-selected" : ""}`;
       d.innerHTML = `<span>${p.emoji}</span>`;
@@ -343,7 +356,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
   }, [places, selectedPlace, onPlace]);
 
   useEffect(() => {
-    if (focus && map.current) map.current.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? 16.5, pitch: 55, duration: 1200, essential: true, padding: pad(0.3) });
+    if (focus && map.current) map.current.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? 17, pitch: styleModeRef.current === "satellite" ? 25 : 50, duration: 1200, padding: pad(0.3) });
   }, [focus]);
 
   useEffect(() => {
