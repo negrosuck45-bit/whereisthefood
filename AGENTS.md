@@ -36,3 +36,5 @@ use the editor.
 - Nearby places come live from OpenStreetMap Overpass (mirrors, browser fetch), hours parsed with `opening_hours`; street routes from routing.openstreetmap.de (OSRM). Both keyless; sample places only as a fallback when Overpass is unreachable.
 - Motion uses a foreground geolocation watch with accuracy and freshness checks; speed-based activity estimates require sustained evidence and allow manual override because GPS alone cannot identify transport reliably.
 - Refresh nearby data only after meaningful location displacement and do not recenter the map on each GPS fix, to avoid request churn and interrupting map exploration.
+- Movement analysis uses a validated, coordinate-free rolling sample window and an explicit share action through a server function; no scheduled AI calls or stored movement history, to preserve consent and limit inference spending.
+- Consume structured AI Gateway Responses streams entirely on the server and return validated DTOs; ignore outdated results after pause or location loss, to prevent stale status updates.

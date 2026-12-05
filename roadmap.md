@@ -1,5 +1,7 @@
 # Current tasks
 
+- [ ] Add opt-in AI Gateway movement analysis and clear pause/resume and location-unavailable controls.
+
 - [ ] Fix stale activity labels, unreliable location recentering and route framing.
 - [ ] Simplify the panel into People/Nearby views with activity settings out of the way.
 - [ ] Verify mobile map, GPS transitions, panel gestures and routes.

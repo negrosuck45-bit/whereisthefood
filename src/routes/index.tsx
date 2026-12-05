@@ -2,8 +2,10 @@ import { createFileRoute, ClientOnly } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomSheet, type Snap } from "@/components/roamly/BottomSheet";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Settings2, Users, MapPin, Navigation, Layers, LocateFixed, X } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
+import { analyzeMovement } from "@/lib/movement.functions";
+import { aiActivityFor, movementInputSchema, type MovementResult } from "@/lib/movement-sharing";
+import { Settings2, Users, MapPin, Navigation, LocateFixed, X, Pause, Play, Sparkles, Share2 } from "lucide-react";
 import { useLiveMotion } from "@/hooks/use-live-motion";
 import {
   ACTIVITIES, DEFAULT_CENTER, activityOf, distanceKm, friendsAround,
@@ -47,8 +49,34 @@ function Index() {
   const [me, setMe] = useState<LngLat>(DEFAULT_CENTER);
   const [activity, setActivity] = useState<ActivityId>("walking");
   const [automatic, setAutomatic] = useState(true);
-  const motion = useLiveMotion(loc === "locating" || loc === "live");
-  const displayedActivity = automatic ? motion.activity : activity;
+  const [locationRequest, setLocationRequest] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const motion = useLiveMotion(loc === "locating" || loc === "live", locationRequest, automatic && !paused);
+  const [aiResult, setAiResult] = useState<MovementResult | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzedAt, setAnalyzedAt] = useState(0);
+  const analyze = useServerFn(analyzeMovement);
+  const analysisVersion = useRef(0);
+  const aiFresh = !!aiResult && !paused && !motion.error && Date.now() - analyzedAt < 60000;
+  const aiActivity = aiActivityFor(aiFresh ? aiResult : null, paused);
+  const displayedActivity = automatic && !paused ? aiActivity ?? motion.activity : automatic ? null : activity;
+  const shareMovement = async () => {
+    const parsed = movementInputSchema.safeParse({ samples: motion.samples });
+    if (!parsed.success || analyzing || paused) return;
+    const version = analysisVersion.current;
+    setAnalyzing(true); setAiError(null);
+    try {
+      const response = await analyze({ data: parsed.data });
+      if (version !== analysisVersion.current) return;
+      setAiResult(response.result); setAiError(response.error); setAnalyzedAt(Date.now());
+    } catch { if (version === analysisVersion.current) setAiError("AI analysis is unavailable. Your GPS estimate is still available."); }
+    finally { setAnalyzing(false); }
+  };
+  const toggleDetection = () => {
+    analysisVersion.current += 1; setAiResult(null); setAiError(null);
+    setPaused(value => !value); setAutomatic(true);
+  };
   const [nearbyCenter, setNearbyCenter] = useState<LngLat>(DEFAULT_CENTER);
   const [routeCenter, setRouteCenter] = useState<LngLat>(DEFAULT_CENTER);
   const [note, setNote] = useState("");
@@ -70,7 +98,8 @@ function Index() {
   useEffect(() => { setNow(new Date()); const i = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(i); }, []);
 
   const askLocation = () => {
-    if (!("geolocation" in navigator)) { setLoc("demo"); return; }
+    if (!("geolocation" in navigator)) { setLoc("demo"); setAiError("Location is unavailable on this device."); return; }
+    setLocationRequest(value => value + 1);
     setLoc("locating");
   };
 
@@ -84,7 +113,7 @@ function Index() {
   }, [motion.fix]);
 
   useEffect(() => {
-    if (motion.error === "Location permission denied." || (loc === "locating" && motion.error)) setLoc("demo");
+    if (motion.error) { analysisVersion.current += 1; setAiResult(null); }
   }, [motion.error, loc]);
 
   // nearby places
@@ -103,7 +132,8 @@ function Index() {
   const place = places.find((p) => p.id === placeId) ?? null;
   const friend = friends.find((f) => f.id === friendId);
   const myAct = activityOf(displayedActivity ?? "chilling");
-  const activityLabel = automatic ? (loc !== "live" ? "Location off" : !motion.activity ? "Updating activity…" : motion.activity === "chilling" ? "Stationary" : myAct.label) : myAct.label;
+  const activityLabel = automatic ? (paused ? "Detection paused" : motion.error ? "Location unavailable" : loc !== "live" ? "Location off" : !displayedActivity ? "Detecting movement…" : displayedActivity === "chilling" ? "Stationary" : myAct.label) : myAct.label;
+  const locationUnavailable = loc === "demo" || !!motion.error;
 
   // real street route
   useEffect(() => {
@@ -129,15 +159,15 @@ function Index() {
     <main className="relative h-dvh w-full overflow-hidden bg-muted font-sans text-foreground">
       <ClientOnly fallback={<MapFallback />}>
         <Suspense fallback={<MapFallback />}>
-          <RoamlyMap me={me} myActivity={displayedActivity} friends={friends} places={panelView === "nearby" ? sorted : sorted.filter((p) => p.id === placeId)} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} styleMode={styleMode} onFriend={openFriend} onPlace={openPlace} />
+          <RoamlyMap me={me} myActivity={displayedActivity} friends={friends} places={panelView === "nearby" ? sorted : sorted.filter((p) => p.id === placeId)} selectedPlace={placeId} focus={focus} routeCoords={route?.coords ?? null} styleMode={styleMode} panelSnap={snap} onFriend={openFriend} onPlace={openPlace} />
         </Suspense>
       </ClientOnly>
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 mx-auto flex max-w-xl items-center justify-between p-4">
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 mx-auto flex max-w-xl items-center justify-between gap-2 p-3 min-[360px]:p-4">
         <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-card/90 py-2 pr-4 pl-2 shadow-float backdrop-blur-md">
           <span className="grid size-8 place-items-center rounded-full bg-primary font-display text-sm font-extrabold text-primary-foreground">r</span>
           <span className="font-display text-base font-bold">roamly</span>
-          {loc === "live" && !motion.error && <span className="ml-1 flex items-center gap-1 text-xs font-semibold text-success"><span className="size-1.5 rounded-full bg-success" />Live</span>}
+          {loc === "live" && !motion.error && <span className="ml-1 hidden items-center gap-1 text-xs font-semibold text-success min-[360px]:flex"><span className="size-1.5 rounded-full bg-success" />Live</span>}
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
           <Button variant="ghost" size="icon" aria-label="Activity settings" title="Activity settings" onClick={() => { setPicker((v) => !v); setSnap("full"); }} className="size-11 rounded-full bg-card/95 shadow-float"><Settings2 /></Button>
@@ -147,7 +177,7 @@ function Index() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="size-5 text-primary"><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>
           </Button>
           <Button variant="ghost" size="icon" type="button" aria-label="Center on me"
-            onClick={() => { clear(); if (loc === "demo") askLocation(); else flyTo(me, 17); }}
+            onClick={() => { clear(); if (loc !== "live" || motion.error) askLocation(); else flyTo(me, 17); }}
             className="grid size-11 place-items-center rounded-full bg-card/90 shadow-float backdrop-blur-md transition active:scale-95">
             <svg viewBox="0 0 24 24" className="size-5 fill-primary"><path d="M21 3 3 10.5l7.5 2.9L13.4 21 21 3Z" /></svg>
           </Button>
@@ -155,14 +185,14 @@ function Index() {
       </header>
 
       {/* location permission */}
-      {(loc === "ask" || loc === "locating") && (
+      {(loc === "ask" || (loc === "locating" && !motion.error)) && (
         <div className="absolute inset-0 z-30 flex items-end justify-center bg-foreground/20 p-4 backdrop-blur-[2px] animate-in fade-in sm:items-center">
           <div className="w-full max-w-sm rounded-[28px] bg-card p-6 text-center shadow-sheet animate-in slide-in-from-bottom-4">
             <div className="mx-auto grid size-16 place-items-center rounded-full bg-accent">
               <svg viewBox="0 0 24 24" className="size-7 fill-primary"><path d="M21 3 3 10.5l7.5 2.9L13.4 21 21 3Z" /></svg>
             </div>
-            <h1 className="mt-4 font-display text-2xl font-extrabold tracking-tight">Share your location</h1>
-            <p className="mt-2 text-sm text-muted-foreground">So we can show places around you, what's open right now, and real routes to get there.</p>
+            <h1 className="mt-4 font-display text-2xl font-extrabold tracking-normal">Share your location</h1>
+            <p className="mt-2 text-sm text-muted-foreground">See nearby places and real routes. Your movement stays on this device unless you choose to share it with AI.</p>
             <Button type="button" onClick={askLocation} disabled={loc === "locating"}
               className="mt-6 h-auto w-full rounded-2xl py-3.5 font-semibold transition active:scale-[0.98] disabled:opacity-70">
               {loc === "locating" ? "Finding you…" : "Allow location"}
@@ -174,7 +204,7 @@ function Index() {
 
       {/* selection card */}
       {(friend || place) && (
-        <div className="absolute inset-x-0 z-10 mx-auto max-w-xl px-4 animate-in fade-in slide-in-from-bottom-2" style={{ bottom: snap === "peek" ? 120 : "calc(38% + 16px)" }}>
+        <div className="roamly-selection absolute inset-x-0 z-10 mx-auto max-w-xl px-4 animate-in fade-in slide-in-from-bottom-2" data-snap={snap}>
           <div className="rounded-3xl bg-card p-3 shadow-float">
             <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
               {friend ? (
@@ -223,19 +253,21 @@ function Index() {
         snap={snap}
         onSnap={setSnap}
         peekContent={
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <Button data-sheet-action variant="ghost" size="icon" type="button" onClick={() => { setPicker(true); setSnap("full"); }} className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-xl" aria-label="Change your status">{displayedActivity ? (displayedActivity === "chilling" && automatic ? <LocateFixed /> : myAct.emoji) : <Navigation />}</Button>
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-muted-foreground">{automatic ? "You · automatic" : "You · manual"}</p>
-              <p className="truncate font-display text-lg font-bold">{automatic ? activityLabel : note || activityLabel}</p>
+              <p className="text-[11px] leading-tight font-semibold text-muted-foreground">{automatic ? paused ? "You · paused" : aiActivity ? "You · AI estimate" : "You · GPS estimate" : "You · manual"}</p>
+              <p className="min-h-5 font-display text-sm leading-tight font-bold min-[360px]:text-base">{automatic ? activityLabel : note || activityLabel}</p>
             </div>
-            <div className="w-20 shrink-0 text-right" aria-label="Your speed" aria-live="polite">
+            <Button data-sheet-action variant="ghost" size="icon" aria-label={paused ? "Resume automatic detection" : "Pause automatic detection"} title={paused ? "Resume detection" : "Pause detection"} onClick={toggleDetection} className="size-9 shrink-0 rounded-full">{paused ? <Play /> : <Pause />}</Button>
+            <div className="w-16 shrink-0 text-right" aria-label="Your speed" aria-live="polite">
               <p className="font-display text-xl font-bold tabular-nums">{motion.kmh === null ? "—" : motion.kmh.toFixed(1)}</p>
               <p className="text-[11px] text-muted-foreground">km/h</p>
             </div>
           </div>
         }
       >
+        {locationUnavailable && <div role="status" className="flex items-center justify-between gap-2 border-b border-border py-3"><p className="text-xs text-destructive">{motion.error ?? "Location access is off."}</p><Button data-sheet-action variant="link" className="shrink-0 px-0 text-xs" onClick={askLocation}>Enable location</Button></div>}
         {picker ? (
           <section className="mt-2">
             <div className="flex items-center justify-between">
@@ -243,15 +275,21 @@ function Index() {
               <Button variant="ghost" size="icon" aria-label="Close activity settings" onClick={() => { setPicker(false); setSnap("half"); }}><X /></Button>
             </div>
             <div className="mt-3 flex items-center justify-between border-b border-border pb-4">
-              <div><label htmlFor="automatic-activity" className="text-sm font-semibold">Automatic activity</label><p className="mt-1 text-xs text-muted-foreground">Estimated from GPS speed</p></div>
-              <Switch id="automatic-activity" checked={automatic} onCheckedChange={setAutomatic} />
+              <div><p className="text-sm font-semibold">Automatic detection</p><p className="mt-1 text-xs text-muted-foreground">{paused ? "Paused" : "GPS speed · estimated activity"}</p></div>
+              <Button variant="secondary" onClick={toggleDetection}>{paused ? <Play /> : <Pause />}{paused ? "Resume" : "Pause"}</Button>
             </div>
-            {motion.error && <p role="status" className="mt-3 text-xs text-muted-foreground">{motion.error}</p>}
-            {loc === "demo" && <Button variant="link" className="mt-2 px-0" onClick={askLocation}>Enable location</Button>}
+            <section className="border-b border-border py-4">
+              <h3 className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4 text-primary" />AI movement check</h3>
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Share up to 60 seconds of GPS speed, accuracy and movement distances with AI Gateway. No coordinates are sent. Roamly doesn’t save movement history. Each check uses AI credits.</p>
+              <Button className="mt-3 w-full" disabled={analyzing || paused || !automatic || locationUnavailable || !movementInputSchema.safeParse({ samples: motion.samples }).success} onClick={shareMovement}><Share2 />{analyzing ? "Analyzing movement…" : "Share recent movement & analyze"}</Button>
+              {!analyzing && motion.samples.length < 3 && <p className="mt-2 text-xs text-muted-foreground">Waiting for recent GPS readings</p>}
+              {aiResult && <div role="status" className="mt-3"><p className="text-sm font-semibold capitalize">{aiResult.activity} · {aiResult.confidence} confidence</p><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{aiResult.reason}</p><p className="mt-1 text-xs text-muted-foreground">{aiFresh ? "Recent AI estimate" : "Past check · share again for a fresh estimate"}</p></div>}
+              {aiError && <p role="alert" className="mt-3 text-xs text-destructive">{aiError}</p>}
+            </section>
             <h3 className="mt-5 text-xs font-semibold text-muted-foreground">Manual status</h3>
             <div className="mt-3 grid grid-cols-3 gap-2">
               {ACTIVITIES.map((a) => (
-                <Button variant={!automatic && activity === a.id ? "default" : "secondary"} key={a.id} onClick={() => { setActivity(a.id); setAutomatic(false); }} aria-pressed={!automatic && activity === a.id} className="h-16 flex-col gap-1 rounded-lg px-1 text-xs"><span className="text-xl">{a.emoji}</span>{a.label}</Button>
+                <Button variant={!automatic && activity === a.id ? "default" : "secondary"} key={a.id} onClick={() => { setActivity(a.id); setAutomatic(false); analysisVersion.current += 1; setAiResult(null); }} aria-pressed={!automatic && activity === a.id} className="h-16 flex-col gap-1 rounded-lg px-1 text-xs"><span className="text-xl">{a.emoji}</span>{a.label}</Button>
               ))}
             </div>
             {!automatic && <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 40))} placeholder="Add a note" className="mt-4 w-full rounded-lg border border-input bg-background px-3 py-3 text-sm" />}
@@ -281,7 +319,7 @@ function Index() {
             {placesState !== "loading" && sorted.map((p) => (
               <li key={p.id}>
                 <Button variant="ghost" type="button" onClick={() => openPlace(p.id)}
-                  className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg p-3 text-left transition active:scale-[0.99] ${placeId === p.id ? "bg-accent ring-1 ring-primary/30" : "bg-secondary/60"}`}>
+                  className={`grid h-auto w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg p-3 text-left transition active:scale-[0.99] ${placeId === p.id ? "bg-accent ring-1 ring-primary/30" : "bg-secondary/60"}`}>
                   <span className="grid size-11 place-items-center rounded-xl bg-card text-xl">{p.emoji}</span>
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">{p.name}</span>
@@ -301,7 +339,7 @@ function Index() {
               const a = activityOf(f.activity);
               return (
                 <li key={f.id}>
-                  <Button variant="ghost" type="button" onClick={() => openFriend(f.id)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-3 text-left">
+                  <Button variant="ghost" type="button" onClick={() => openFriend(f.id)} className="grid h-auto w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-3 text-left">
                     <span className="relative">
                       <img src={f.avatar} alt="" className="size-12 rounded-full object-cover" />
                       <span className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full bg-card text-sm shadow-float">{a.emoji}</span>

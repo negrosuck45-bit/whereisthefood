@@ -15,6 +15,7 @@ type Props = {
   focus: (LngLat & { zoom?: number; key: number }) | null;
   routeCoords: [number, number][] | null;
   styleMode: MapStyleMode;
+  panelSnap: "peek" | "half" | "full";
   onFriend: (id: string) => void;
   onPlace: (id: string) => void;
 };
@@ -22,7 +23,6 @@ type Props = {
 const TILE_SIZE = 256;
 const RAD = Math.PI / 180;
 const BLACK_MARBLE = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png";
-const pad = (bottom: number) => ({ top: 90, bottom: Math.round(window.innerHeight * bottom), left: 40, right: 40 });
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 const isClutter = (id: string) => /poi|housenumber|transit|aeroway/.test(id);
 const rgbaPixels = () => new Uint8ClampedArray(new ArrayBuffer(TILE_SIZE * TILE_SIZE * 4));
@@ -47,14 +47,14 @@ function solarSineField(z: number, x: number, y: number, time: number) {
     const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + (py + 0.5) / TILE_SIZE) / scale)));
     const rowSin = Math.sin(lat) * sinLat;
     const rowCos = Math.cos(lat) * cosLat;
-    for (let px = 0; px < TILE_SIZE; px++) field[py * TILE_SIZE + px] = rowSin + rowCos * longitudeCosines[px]!;
+    for (let px = 0; px < TILE_SIZE; px++) field[py * TILE_SIZE + px] = rowSin + rowCos * (longitudeCosines[px] ?? 0);
   }
   return field;
 }
 
 function shadePixels(field: Float32Array) {
   const pixels = rgbaPixels();
-  for (let i = 0; i < field.length; i++) pixels[i * 4 + 3] = 255 * (1 - daylightAmount(field[i]!));
+  for (let i = 0; i < field.length; i++) pixels[i * 4 + 3] = 255 * (1 - daylightAmount((field[i] ?? 0)));
   return pixels;
 }
 
@@ -81,7 +81,7 @@ function blackMarblePixels(z: number, x: number, y: number) {
     });
     pending.catch(() => lightsCache.delete(key));
     lightsCache.set(key, pending);
-    if (lightsCache.size > 64) lightsCache.delete(lightsCache.keys().next().value!);
+    if (lightsCache.size > 64) { const oldest = lightsCache.keys().next().value; if (oldest) lightsCache.delete(oldest); }
   }
   return pending;
 }
@@ -89,14 +89,14 @@ function blackMarblePixels(z: number, x: number, y: number) {
 function cityLightPixels(field: Float32Array, lights: Uint8ClampedArray) {
   const pixels = rgbaPixels();
   for (let i = 0; i < field.length; i++) {
-    const red = lights[i * 4]!;
-    const green = lights[i * 4 + 1]!;
-    const blue = lights[i * 4 + 2]!;
+    const red = (lights[i * 4] ?? 0);
+    const green = (lights[i * 4 + 1] ?? 0);
+    const blue = (lights[i * 4 + 2] ?? 0);
     const brightness = 2.2 * (Math.max(red, green, blue) / 255) ** 0.55;
     pixels[i * 4] = red * brightness;
     pixels[i * 4 + 1] = green * brightness;
     pixels[i * 4 + 2] = blue * brightness;
-    pixels[i * 4 + 3] = 255 * nightAmount(field[i]!);
+    pixels[i * 4 + 3] = 255 * nightAmount((field[i] ?? 0));
   }
   return pixels;
 }
@@ -108,7 +108,7 @@ function registerDaylightProtocol() {
   maplibregl.addProtocol("daylight", async (params) => {
     const match = /^daylight:\/\/(shade|night)\/(\d+)\/(\d+)\/(\d+)\?time=(\d+)$/.exec(params.url);
     if (!match) throw new Error("Invalid daylight tile");
-    const kind = match[1]!;
+    const kind = match[1];
     const z = Number(match[2]);
     const x = Number(match[3]);
     const y = Number(match[4]);
@@ -193,7 +193,7 @@ function applyStyleMode(map: maplibregl.Map, mode: MapStyleMode, baseVisibility:
   setSolarAppearance(map, mode);
 }
 
-export default function RoamlyMap({ me, myActivity, friends, places, selectedPlace, focus, routeCoords, styleMode, onFriend, onPlace }: Props) {
+export default function RoamlyMap({ me, myActivity, friends, places, selectedPlace, focus, routeCoords, styleMode, panelSnap, onFriend, onPlace }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const meMarker = useRef<maplibregl.Marker | null>(null);
@@ -203,6 +203,11 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
   const styleModeRef = useRef(styleMode);
   const initialPosition = useRef(me);
   const located = useRef(false);
+  const latestMe = useRef(me);
+  latestMe.current = me;
+  const snapRef = useRef(panelSnap);
+  snapRef.current = panelSnap;
+  const cameraPadding = () => ({ top: 90, bottom: snapRef.current === "peek" ? 125 : Math.round(window.innerHeight * 0.40), left: 32, right: 32 });
 
   useEffect(() => {
     if (!el.current) return;
@@ -239,7 +244,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
       m.addSource("daylight-shade", { type: "raster", tiles: daylightTiles("shade", initialTime), tileSize: TILE_SIZE, maxzoom: 10 });
       m.addLayer({
         id: "daylight-shade", type: "raster", source: "daylight-shade",
-        paint: { "raster-opacity": ["interpolate", ["linear"], ["zoom"], 0, 0.95, 6, 0.82, 10, 0.56, 16, 0.5], "raster-fade-duration": 0 },
+        paint: { "raster-opacity": ["interpolate", ["linear"], ["zoom"], 0, 0.95, 6, 0.82, 10, 0.35, 16, 0.18], "raster-fade-duration": 0 },
       }, firstSymbol);
       m.addSource("city-lights", {
         type: "raster", tiles: daylightTiles("night", initialTime), tileSize: TILE_SIZE, maxzoom: 8,
@@ -276,7 +281,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
       m.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#3f7a5c", "line-width": 6 } }, firstSymbol);
       applyStyleMode(m, styleModeRef.current, baseVisibility);
       m.on("moveend", () => setSolarAppearance(m, styleModeRef.current));
-      m.jumpTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 0 : 50, bearing: 0, padding: pad(0.42) });
+      m.jumpTo({ center: [latestMe.current.lng, latestMe.current.lat], zoom: 16.5, pitch: styleModeRef.current === "satellite" ? 0 : 45, bearing: 0, padding: cameraPadding() });
     });
 
     const solarTimer = window.setInterval(() => {
@@ -318,7 +323,7 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
       located.current = true;
       const m = map.current;
       void ready.current?.then(() => {
-        m?.flyTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 0 : 50, duration: 1600, padding: pad(0.42) });
+        m?.flyTo({ center: [me.lng, me.lat], zoom: 17, pitch: styleModeRef.current === "satellite" ? 0 : 50, duration: 1600, padding: cameraPadding() });
       });
     }
   }, [me]);
@@ -356,7 +361,9 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
   }, [places, selectedPlace, onPlace]);
 
   useEffect(() => {
-    if (focus && map.current) map.current.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? 17, pitch: styleModeRef.current === "satellite" ? 0 : 50, duration: 1200, padding: pad(0.3) });
+    const m = map.current;
+    if (!focus || !m) return;
+    void ready.current?.then(() => { m.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? 17, pitch: styleModeRef.current === "satellite" ? 0 : 45, duration: 1200, padding: cameraPadding() }); });
   }, [focus]);
 
   useEffect(() => {
@@ -366,11 +373,12 @@ export default function RoamlyMap({ me, myActivity, friends, places, selectedPla
       if (!s) return;
       if (!routeCoords || routeCoords.length < 2) { s.setData({ type: "FeatureCollection", features: [] }); return; }
       s.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: routeCoords } });
-      const b = new maplibregl.LngLatBounds(routeCoords[0]!, routeCoords[0]!);
+      const first = routeCoords[0]; if (!first) return;
+      const b = new maplibregl.LngLatBounds(first, first);
       routeCoords.forEach((c) => b.extend(c));
-      m.fitBounds(b, { padding: { top: 110, bottom: 300, left: 50, right: 50 }, pitch: 40, duration: 1200, maxZoom: 17 });
+      m.fitBounds(b, { padding: cameraPadding(), pitch: styleModeRef.current === "satellite" ? 0 : 35, duration: 1200, maxZoom: 17 });
     });
-  }, [routeCoords]);
+  }, [routeCoords, panelSnap]);
 
   return <div className="absolute inset-0"><div ref={el} className="h-full w-full" /></div>;
 }

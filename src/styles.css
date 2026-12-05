@@ -177,3 +177,13 @@
 .roamly-place > span { rotate: 45deg; }
 .roamly-place:hover { transform: scale(1.1); }
 .roamly-place.is-selected { background: var(--primary); transform: scale(1.25); z-index: 5; }
+
+.roamly-selection { bottom: calc(38% + 16px); }
+.roamly-selection[data-snap="peek"] { bottom: 120px; }
+.roamly-selection[data-snap="full"] { display: none; }
+.maplibregl-ctrl-bottom-right { top: 76px; bottom: auto; right: 8px; }
+.maplibregl-ctrl-attrib { max-width: calc(100vw - 24px); font-size: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .roamly-pulse { animation: none; }
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0ms !important; }
+}

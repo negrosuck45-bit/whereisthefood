@@ -8,6 +8,7 @@ export function BottomSheet({ snap, onSnap, children, peekContent }: { snap: Sna
   const [drag, setDrag] = useState<number | null>(null);
   const start = useRef<{ y: number; top: number; t: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const dragged = useRef(false);
 
   useEffect(() => { const u = () => setVh(window.innerHeight); u(); window.addEventListener("resize", u); return () => window.removeEventListener("resize", u); }, []);
 
@@ -16,12 +17,14 @@ export function BottomSheet({ snap, onSnap, children, peekContent }: { snap: Sna
 
   const down = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('[data-sheet-action]')) return;
+    dragged.current = false;
     start.current = { y: e.clientY, top: tops[snap], t: Date.now() };
   };
   const move = (e: React.PointerEvent) => {
     if (!start.current) return;
     const dy = e.clientY - start.current.y;
     if (drag === null && Math.abs(dy) < 6) return;
+    dragged.current = true;
     if (drag === null) (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setDrag(Math.max(tops.full - 20, Math.min(vh - 90, start.current.top + dy)));
   };
@@ -47,7 +50,7 @@ export function BottomSheet({ snap, onSnap, children, peekContent }: { snap: Sna
       <Button variant="ghost"
         type="button"
         aria-label={snap === "peek" ? "Show panel" : "Hide panel"}
-        onClick={() => onSnap(snap === "peek" ? "half" : "peek")}
+        onClick={() => { if (!dragged.current) onSnap(snap === "peek" ? "half" : "peek"); dragged.current = false; }}
         className="flex h-7 w-full shrink-0 justify-center rounded-none p-0 hover:bg-transparent"
       >
         <span className="h-1.5 w-10 rounded-full bg-border" />
